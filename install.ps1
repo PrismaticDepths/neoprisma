@@ -500,7 +500,7 @@ $versionPyContent = @"
 __version__ = "$LATEST_VERSION"
 platform = "Windows"
 ext = {
-	"scripting":$ENABLE_SCRIPTING
+	"scripting":$ENABLE_SCRIPTING ,
 	"overlay":$ENABLE_OVERLAY
 }
 "@

@@ -285,7 +285,7 @@ cat <<EOF > src/version.py
 __version__ = "$LATEST_VERSION"
 platform = "Mac OS"
 ext = {
-	"scripting":$ENABLE_SCRIPTING
+	"scripting":$ENABLE_SCRIPTING ,
 	"overlay":$ENABLE_OVERLAY
 }
 EOF
