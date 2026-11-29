@@ -198,8 +198,8 @@ class Neoprisma:
 
     onMouseDown: Signal = ... # signal, passes button:int,x,y - fires on mouse pressed
     onMouseUp: Signal = ... # signal, passes button:int,x,y - fires on mouse released
-    onMouseMoved: Signal = ... # signal, passes x,y
-    onMouseScrolled: Signal = ... # signal, passes x,y,dx,dy
+    onMouseMove: Signal = ... # signal, passes x,y
+    onMouseScroll: Signal = ... # signal, passes x,y,dx,dy
     def moveMouseAbsolute(x:int,y:int): ...
     def warpMouseAbsolute(x:int,y:int): ...
     def dragMouseAbsolute(button:int,x:int,y:int): ...
