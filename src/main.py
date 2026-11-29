@@ -93,6 +93,24 @@ def exception_hook(exctype, value, tb):
 	crash(error_msg=error_msg)
 sys.excepthook = exception_hook
 
+try:
+	if sys.platform == "win32":
+		from PyQt6.QtNetwork import QLocalSocket, QLocalServer
+		from PyQt6.QtCore import QSharedMemory
+
+		shared_mem = QSharedMemory("neoprisma_single_instance_ipc")
+		if not shared_mem.create(1):
+			probe = QLocalSocket()
+			probe.connectToServer("neoprisma_single_instance_ipc")
+			if probe.waitForConnected(500):
+				probe.write(b"SHOW_HOMEPAGE")
+				probe.flush()
+				probe.waitForBytesWritten(500)
+				probe.waitForReadyRead(500)  # Keep alive until server reads it
+			sys.exit(0)
+except Exception:
+	pass
+
 try: # initialize loggging
 	if sys.stdout.isatty():
 		logging.basicConfig(
@@ -109,20 +127,6 @@ try: # initialize loggging
 		""") # note the tabs & newlines above!! don't remove
 	else:
 		raise Exception
-
-	from PyQt6.QtNetwork import QLocalSocket
-
-	SERVER_NAME = "neoprisma_single_instance_ipc"
-
-	probe = QLocalSocket()
-	probe.connectToServer(SERVER_NAME)
-	if probe.waitForConnected(150):
-		probe.write(b"SHOW_SETTINGS")
-		probe.flush()
-		probe.waitForBytesWritten(150)
-		probe.disconnectFromServer()
-		sys.exit(0)
-
 
 except Exception:
 		if sys.platform == "darwin":

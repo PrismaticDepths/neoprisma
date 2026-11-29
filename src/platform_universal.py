@@ -914,10 +914,14 @@ class Main(QObject):
 	def multiinstance_callback(self):
 		socket = self.ipc_server.nextPendingConnection()
 		if socket:
-			socket.waitForReadyRead(100)
+			if socket.waitForReadyRead(250):
+				data = bytes(socket.readAll())
+				if data == b"SHOW_HOMEPAGE":
+					self.homew_popup()
+			socket.write(b"OK")
+			socket.flush()
+			socket.waitForBytesWritten(200)
 			socket.disconnectFromServer()
-		self.homew_popup()
-
 	# endregion
 	# region input handlers
 
