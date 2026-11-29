@@ -16,9 +16,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>
 """
 
 from typing import Any
-import os, sys,time, uuid, enum,math,functools, logging
-
-
+import os, sys,time, uuid, enum,math,functools, logging, threading
 
 if getattr(sys, "frozen", False):
 	EXEPATH = os.path.dirname(os.path.dirname(os.path.dirname(sys.executable)))
@@ -65,6 +63,7 @@ from PyQt6.QtWidgets import (
 )
 
 from constants import *
+MAX_CONCURRENT_CALLBACKS = 8
 
 class ScriptStatusEnums(enum.Enum):
 
@@ -80,10 +79,15 @@ class LuaSignal:
 		terminationhelper.single_script.connect(self.terminate_single_script)
 		terminationhelper.all_scripts.connect(self.terminate_all_scripts)
 
-	def terminate_single_script(self,script):
-		if script in self._handlers: del self._handlers[script] 
+	def terminate_single_script(self, script):
+		with script.lua_lock:
+			if script in self._handlers:
+				del self._handlers[script]
+
 	def terminate_all_scripts(self):
-		self._handlers.clear()
+		for script in list(self._handlers.keys()):
+			with script.lua_lock:
+				self._handlers.pop(script, None)
 
 	def connect(self, func, script):
 		if not callable(func):
@@ -98,22 +102,56 @@ class LuaSignal:
 		return {"Disconnect": lambda: self._handlers[script].remove(func) if func in self._handlers[script] else None}
 
 	def fire(self, *args):
-		for script,handler in self._handlers.items():
+		for script,handler in list(self._handlers.items()):
+			if script.terminate:
+				continue
 			for func in handler:
-				# We use QThreadPool to ensure the UI thread stays free
-				# even if the Lua handler is doing heavy calculations.
+				if not script.concurrency_semaphore.acquire(blocking=False):
+					script.warn_func('Too many callbacks, dropping event...',script)
+					continue
 				QThreadPool.globalInstance().start(lambda h=func, a=args, s=script: self._execute_handler(h, a,s ))
 
 	def _execute_handler(self, handler, args, script):
-		try:
+		with script.lua_lock:
+			if script.terminate:
+				script.concurrency_semaphore.release()
+				return
+			script.active_callbacks += 1
 			script.status = ScriptStatusEnums.RUNNING
-			handler(*args)
-			script.status = ScriptStatusEnums.SLEEPING
-			script.last_wake = time.time()
+
+		step = None
+		try:
+			with script.lua_lock:
+				step = script.runtime.globals()["_new_co"](handler)
+
+			step_args = args
+			while not script.terminate:
+				with script.lua_lock:
+					if script.terminate:
+						break
+					is_suspended, delay = step(*step_args)
+				step_args = ()
+
+				if not is_suspended:
+					break
+
+				wait_time = max(0.0, float(delay)) if isinstance(delay, (int, float)) else 0.0
+				if script.terminate_event.wait(wait_time):
+					break
 		except Exception as e:
-			script.error_func(e,script)
-			script.status = ScriptStatusEnums.SLEEPING
-			script.last_wake = time.time()
+			if not script.terminate:
+				script.error_func(e, script)
+		finally:
+			with script.lua_lock:
+				step = None
+				handler = None
+				script.active_callbacks -= 1
+				if script.active_callbacks <= 0 and script.status != ScriptStatusEnums.INTERRUPTED:
+					script.status = ScriptStatusEnums.SLEEPING
+				script.last_wake = time.time()
+			script.concurrency_semaphore.release()
+
+	
 
 class LUA_Keyboard:
 	def __init__(self,playback,termhelper):
@@ -137,7 +175,6 @@ class LUA_Clock:
 	def __init__(self):
 		
 		self.time = time.time
-		self.sleep = lambda t: QThread.currentThread().sleep(t)
 
 class LUA_Neoprisma:
 	def __init__(self,playback,termhelper):
@@ -152,7 +189,7 @@ UUID_INJECT_TYPES = (
 )
 UUID_INJECT_METHODS = {
 	"LuaSignal": ["connect"],
-	"Runner": ["warn","error","info"]
+	"Runner": ["warn","error","info"],
 }
 	
 class _LUA_UUID_INJECTION_PROXY:
@@ -197,6 +234,7 @@ class _LUA_UUID_INJECTION_PROXY:
 		if value is None or isinstance(value, (str, int, float, bool, cls)):
 			return value
 		return cls(value,uuid4)
+	
 def _LUA_UUID_INJECTION_STANDALONE_WRAPPER(target,value):
 
 	@functools.wraps(target)
@@ -204,6 +242,7 @@ def _LUA_UUID_INJECTION_STANDALONE_WRAPPER(target,value):
 		unwrapped_args = [ object.__getattribute__(arg,"_target") if arg.__class__.__name__ == "_LUA_UUID_INJECTION_PROXY" else arg for arg in args]
 		return target(*unwrapped_args,value,**kwargs)
 	return new_call
+
 class NeoprismaScriptingToolkit:
 
 	def __init__(self,playback,termhelper):
@@ -222,10 +261,10 @@ class NeoprismaScriptingToolkit:
 	def _signal_mousescroll(self,x,y,dx,dy):
 		self.LUA_Neoprisma.Mouse.onMouseScroll.fire(x,y,dx,dy) 
 
-def create_runtime(extras=None,instruction_hook=None):
+def create_runtime(extras=None, instruction_hook=None, blocking_sleep=time.sleep):
 	def attribute_filter(obj, attr_name, is_setting):
-		if isinstance(attr_name, str) and attr_name.startswith('_') or attr_name.endswith('_'):
-			raise AttributeError("Access to private/internal attributes (attributes starting with an underscore, in other words) is denied. This is for security purposes, however if you believe you have found a bug, please report it.")
+		if isinstance(attr_name, str) and (attr_name.startswith('_') or attr_name.endswith('_')):
+			raise AttributeError("Access to private/internal attributes is denied.")
 		return attr_name
 	
 	runtime = lupa.LuaRuntime(
@@ -236,32 +275,86 @@ def create_runtime(extras=None,instruction_hook=None):
 	)
 
 	lua_globals = runtime.globals()
-
-	if instruction_hook is not None:
-		runtime.eval("function(x) debug.sethook(python.as_function(x),'',10) end")(instruction_hook)
-
-	import copy
 	lua_globals["_error"] = lua_globals["error"]
 	lua_globals["_warn"] = lua_globals["warn"]
 
+	setup = runtime.eval("""
+	function(blocking_sleep, py_hook, py_neoprisma, py_time)
+		local create  = coroutine.create
+		local resume  = coroutine.resume
+		local yield   = coroutine.yield
+		local running = coroutine.running
+		local status  = coroutine.status
+		local sethook = debug.sethook
 
-	unsafe_globals = ["os", "io", "package", "debug", "require", "module","error","warn"]
+		local hook_fn = nil
+		if py_hook then
+			local check_term = python.as_function(py_hook)
+			hook_fn = function()
+				if check_term() then
+					_error("Script terminated by runner.", 0)
+				end
+			end
+			sethook(hook_fn, '', 10)
+		end
+
+		local py_sleep = python.as_function(blocking_sleep)
+		local function sleep(seconds)
+			local co, is_main = running()
+			if co and not is_main then
+				yield(seconds)
+			else
+				py_sleep(seconds)
+			end
+		end
+
+		local function make_stepper(func)
+			local co = create(func)
+			if hook_fn then
+				sethook(co, hook_fn, '', 10)
+			end
+			return function(...)
+				local ok, val = resume(co, ...)
+				if not ok then
+					_error(val, 0)
+				end
+				return status(co) == "suspended", val
+			end
+		end
+
+		if py_neoprisma then
+			Neoprisma = {
+				Keyboard = py_neoprisma.Keyboard,
+				Mouse = py_neoprisma.Mouse,
+				Keys = py_neoprisma.Keys,
+				Clock = {
+					time = python.as_function(py_time),
+					sleep = sleep
+				}
+			}
+		end
+
+		return make_stepper
+	end
+	""")
+
+	if extras is not None:
+		for key, value in extras.items():
+			if key != "Neoprisma":
+				lua_globals[key] = value
+
+	py_neoprisma = extras.get("Neoprisma") if extras else None
+	lua_globals["_new_co"] = setup(blocking_sleep, instruction_hook, py_neoprisma, time.time)
+
+	unsafe_globals = ["os", "io", "package", "debug", "require", "module", "error", "warn"]
 	for name in unsafe_globals:
 		lua_globals[name] = None
-	
-
 
 	lua_globals["math"] = lua_globals.math
 	lua_globals["string"] = lua_globals.string
 	lua_globals["table"] = lua_globals.table
-
 	lua_globals["print"] = print
 
-	if extras is not None:
-
-		for key,value in extras.items():
-
-			lua_globals[key] = value
 	return runtime
 
 class ScriptStatus(QWidget):
@@ -333,7 +426,7 @@ class ScriptStatus(QWidget):
 
 class Script:
 
-	def __init__(self,text,name,error_func):
+	def __init__(self,text,name,error_func,warn_func):
 		self.uuid = uuid.uuid4()
 		self.num_hooks = 0
 		self.text = text
@@ -343,15 +436,23 @@ class Script:
 		self.started = int(time.time())
 		import copy
 		self.error_func = copy.copy(error_func)
+		self.warn_func = copy.copy(warn_func)
 		self.terminate=False
+		self.terminate_event = threading.Event()
+		self.runtime=None
 
-	def execute(self,runtime):
+		self.lua_lock = threading.Lock()
+		self.active_callbacks = 0
+		self.concurrency_semaphore = threading.Semaphore(MAX_CONCURRENT_CALLBACKS)
+
+	def execute(self, runtime):
 		self.status = ScriptStatusEnums.RUNNING
-		#runner.refreshworker.signal.emit()
 		try:
-			runtime.execute(self.text,self.uuid)
+			with self.lua_lock:
+				runtime.execute(self.text, self.uuid)
 		except Exception as e:
-			self.error_func(e,self)
+			if not self.terminate:
+				self.error_func(e, self)
 			self.status = ScriptStatusEnums.INTERRUPTED
 			return False
 		else:
@@ -469,12 +570,11 @@ class Runner(QObject):
 
 		import playback
 		self.kit = NeoprismaScriptingToolkit(playback,terminationhelper)
-		self.runtime = create_runtime(extras=self.kit.extras)
 		self.script_pool = {}
 		self.status_uis = {}
 		self.logcontents = []
 
-		self.system_message_script = Script("print()","Neoprisma",self.error)
+		self.system_message_script = Script("print()","Neoprisma",self.error,self.warn)
 		self.system_message_script.uuid = "0000000"
 		self.info("Script output/errors will show here.",self.system_message_script)
 		self.refreshtimer = QTimer(self)
@@ -517,14 +617,17 @@ class Runner(QObject):
 
 	def terminate_all(self):
 		self.warn("Terminating all scripts!",self.system_message_script)
-		for script in self.script_pool.values(): script.terminate = True
+		for script in self.script_pool.values(): 
+			script.terminate = True
+			script.terminate_event.set()
 		terminationhelper.all_scripts.emit()
 		self.script_pool.clear()
 	def terminate_single(self,script):
 		self.warn(f"Terminating script {script.name} with UUID {script.uuid}",self.system_message_script)
 		script.terminate = True
+		script.terminate_event.set()
 		terminationhelper.single_script.emit(script)
-		del self.script_pool[script.uuid]
+		self.script_pool.pop(script.uuid, None)
 
 	def run(self,script:Script): #name,text):
 		self.script_pool[script.uuid] = script
@@ -541,18 +644,27 @@ class Runner(QObject):
 		extras["error"] = _LUA_UUID_INJECTION_STANDALONE_WRAPPER(self.error,script)
 
 		def hook(*args):
-			if script.terminate: 
-				raise InterruptedError("Script terminated by runner.")
+			return script.terminate
 
-		runtime = create_runtime(extras,instruction_hook=hook)
+		def top_level_sleep(seconds):
+			wait_time = max(0.0, float(seconds)) if isinstance(seconds, (int, float)) else 0.0
+			script.lua_lock.release()
+			try:
+				script.terminate_event.wait(wait_time)
+			finally:
+				script.lua_lock.acquire()
+
+		runtime = create_runtime(extras, instruction_hook=hook, blocking_sleep=top_level_sleep)
+		script.runtime = runtime
 
 		def inner():
 			success = script.execute(runtime)
 			if success:
-				if script.num_hooks==0:
-					del self.script_pool[script.uuid]
-				else:
-					script.status = ScriptStatusEnums.SLEEPING
+				with script.lua_lock:
+					if script.num_hooks == 0:
+						self.script_pool.pop(script.uuid, None)
+					elif script.active_callbacks <= 0:
+						script.status = ScriptStatusEnums.SLEEPING
 		QThreadPool.globalInstance().start(inner)
 		
 	def hide(self):
@@ -642,7 +754,7 @@ class Runner(QObject):
 		padding: 5px;
 		color: #FFFFFF;
 	}""")
-				box.addButton(QMessageBox.StandardButton.Yes).released.connect(lambda: self.run(Script(dat,Path(file).name,self.error)))
+				box.addButton(QMessageBox.StandardButton.Yes).released.connect(lambda: self.run(Script(dat,Path(file).name,self.error,self.warn)))
 				box.addButton(QMessageBox.StandardButton.No)
 				box.exec()
 		except:

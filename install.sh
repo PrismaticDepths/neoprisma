@@ -45,6 +45,7 @@ BRANCH="stable"
 FROM_SOURCE=0
 WELCOME_MESSAGE="download and install the latest available Neoprisma release"
 ENABLE_SCRIPTING="True"
+ENABLE_OVERLAY="False"
 OPTIND=1
 
 while getopts ":b:i:r:y:s:" opt; do
@@ -282,8 +283,10 @@ fi
 
 cat <<EOF > src/version.py
 __version__ = "$LATEST_VERSION"
+platform = "Mac OS"
 ext = {
-	"scripting":$ENABLE_SCRIPTING
+	"scripting":$ENABLE_SCRIPTING ,
+	"overlay":$ENABLE_OVERLAY
 }
 EOF
 

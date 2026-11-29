@@ -107,6 +107,7 @@ $BRANCH = "stable"
 $FROM_SOURCE = 0
 $WELCOME_MESSAGE = "download and install the latest available Neoprisma release"
 $ENABLE_SCRIPTING = "False"
+$ENABLE_OVERLAY = "False"
 
 # Parse CLI flags (-b, -i, -r, -y, -s) matching install.sh getopts
 $argIndex = 0
@@ -497,8 +498,10 @@ if ([string]::IsNullOrWhiteSpace($LATEST_VERSION)) {
 
 $versionPyContent = @"
 __version__ = "$LATEST_VERSION"
+platform = "Windows"
 ext = {
-	"scripting":$ENABLE_SCRIPTING
+	"scripting":$ENABLE_SCRIPTING ,
+	"overlay":$ENABLE_OVERLAY
 }
 "@
 [System.IO.File]::WriteAllText((Join-Path "$BUILD_DIR" "src\version.py"), $versionPyContent, [System.Text.UTF8Encoding]::new($false))

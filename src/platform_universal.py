@@ -1,3 +1,4 @@
+# region license
 """ # License
 Neoprisma Copyright (C) 2026 PrismaticDepths <prismaticdepths@gmail.com>
 
@@ -13,101 +14,45 @@ GNU General Public License for more details.
 
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>
-"""
+""" 
+# endregion
+# region resource paths
 
 import os, sys, logging
-
 MACOS = sys.platform=="darwin" # Is user on MacOS?
 WIN32 = sys.platform=="win32" # Is user on Windows?
 logging.debug(f"MACOS: {MACOS}, WIN32: {WIN32}")
 
 if getattr(sys, "frozen", False):
-	if MACOS:
-		EXEPATH = os.path.dirname(os.path.dirname(os.path.dirname(sys.executable)))
-	else:
-		EXEPATH = os.path.dirname(sys.executable)
+	EXEPATH = os.path.dirname(os.path.dirname(os.path.dirname(sys.executable))) if MACOS else os.path.dirname(sys.executable)
 	BASE = sys._MEIPASS
 else:
 	EXEPATH = ""
 	BASE = os.path.dirname(__file__)
 
 SRC = os.path.join(BASE, "src")
-if SRC not in sys.path:
-	sys.path.insert(0, SRC)
+if SRC not in sys.path: sys.path.insert(0, SRC)
+
+# endregion
+
+from utils import resource_path, notice, crash
 
 if MACOS: # Hotpatch for SOMETHING (not sure what) (maybe pynput??)
 	import objc, CoreFoundation
 	objc.registerCFSignature("CFStringRef", b"^{__CFString=}", CoreFoundation.CFStringGetTypeID(), "NSString")
 
 try: import version
-except Exception: crash_later=True
-else: 
-	__version__ = version.__version__
-	crash_later=False
+except Exception: crash(headline="Missing version file! Please reinstall Neoprisma.")
+else: __version__ = version.__version__
 
-def crash(headline="Neoprisma encountered an error and has to crash.",detail="No short details available.",error_msg="",exit_code=1):
-	from PyQt6.QtWidgets import (
-		QApplication,
-		QMessageBox
-	)
-	import os,sys,traceback,platform,time
-	app = QApplication.instance()
-	if app is None: app = QApplication(sys.argv)
-	box = QMessageBox()
-	box.setIcon(QMessageBox.Icon.Critical)
-	box.setText(headline)
-	box.setInformativeText(f"Please report this issue to the developers!\n\nYou can press \"Show Details...\" to see the full crash report. Include the entire crash log if you file a bug report.\nPressing \"Abort\" or closing the crash dialog will terminate this process.")
-	box.setDetailedText(f"""--- Crash Summary ---
-Report generated in file: `{__name__}`
-Crash headline: {headline}
-Shorthand crash detail: {detail}
-Neoprisma version: {__version__}
-Time of crash: {time.asctime(time.localtime())}
-Platform: {platform.platform()}
-Exit code: {exit_code}
---- Traceback ---
-{error_msg if error_msg != "" else traceback.format_exc()}""")
-	box.addButton(QMessageBox.StandardButton.Abort)
-	box.setStyleSheet("""QWidget {
-		background-color: #303030;
-		color: #DEDEDE;
-		font-size: 13px;
-	}
-
-	QPushButton {
-		background-color: #535353;
-		border: 0px solid #000000;
-		border-radius: 6px;
-		padding: 4px 8px;
-		color: #E0E0E0;
-	}
-
-	QPushButton:hover {
-		background-color: #404046;
-		border: 1px solid #444444;
-		color: #FFFFFF;
-	}
-	QLineEdit, QTextEdit, QPlainTextEdit {
-		background-color: #1A1A1A;
-		font-family: 'Courier New', monospace;
-		font-size: 10pt;
-		border: 1px solid #2A2A2A;
-		border-radius: 1px;
-		text-align: left;
-		padding: 5px;
-		color: #FFFFFF;
-	}""")
-	box.setWindowTitle("Neoprisma Crash Info")
-	print(error_msg if error_msg != "" else traceback.format_exc())
-	box.exec()
-	sys.exit(exit_code)
 def exception_hook(exctype, value, tb):
 	import traceback
 	error_msg = "".join(traceback.format_exception(exctype, value, tb))
 	crash(error_msg=error_msg)
+
 sys.excepthook = exception_hook
 
-if crash_later: crash("Missing version file! Please reinstall Neoprisma.")
+# region imports
 
 import pynput
 import requests
@@ -115,11 +60,13 @@ import copy
 import traceback
 import time
 from threading import Thread
-from PyQt6.QtGui import QAction, QIcon
-from PyQt6.QtCore import QObject, pyqtSignal, QTimer, Qt, QEvent, QPoint, QThread
+from PyQt6.QtNetwork import QLocalServer
+from PyQt6.QtGui import QAction, QIcon, QPixmap, QDesktopServices
+from PyQt6.QtCore import QObject, pyqtSignal, QTimer, Qt, QEvent, QPoint, QThread, QUrl
 from PyQt6.QtWidgets import (
 	QApplication,
 	QSystemTrayIcon,
+	QFrame,
 	QMenu, 
 	QFileDialog, 
 	QMessageBox, 
@@ -135,33 +82,35 @@ from PyQt6.QtWidgets import (
 	QToolTip,
 )
 
-from utils import (
-	resource_path, 
-	notice,
-)
-
-if MACOS:	
+if MACOS: # Grab macos-only utils
 	from utils import (
 		MACOS_fetch_keyboard_layout,
 		MACOS_is_trusted_ListenEvent,
 		MACOS_is_trusted_Accessibility,
 	)
 
-
 try: import playback, recorder
 except Exception: crash("Failed to start Neoprisma!","Fatal error while importing components of the app in seperate Python modules/files.",exit_code=70)
-
 import globalconfwizard
 from globalconfwizard import CNVKeyset,CNVString,CNVType,CNVBoolean,CNVInteger,CNVFloat#,CNVPoint2D
 from constants import *
 
-if version.ext["scripting"]: 
-	if MACOS: 
-		import ext_scripting_macos
-		logging.info(f"Added extension: {ext_scripting_macos.__file__}")
-		
 
-###
+
+# endregion
+########################
+# region extensions
+
+if version.ext["scripting"]:
+	import ext_scripting_macos
+	logging.info(f"Added extension: {ext_scripting_macos.__file__}")
+if version.ext["overlay"]:
+	import ext.overlay_universal
+	logging.info(f"Added extension: {ext.overlay_universal.__file__}")
+
+# endregion
+########################
+# region config defaults
 
 CN_CONFIGURATION_DEFAULTS = { # Configuration defaults & descriptions/categories
 	"DOC":CNVString("NEOPRISMA CONFIGURATION DATA"),
@@ -170,8 +119,9 @@ CN_CONFIGURATION_DEFAULTS = { # Configuration defaults & descriptions/categories
 	"KEYBIND_TOGGLE_AUTOCLICK":CNVKeyset(set([59,100])),
 	"KEYBIND_TOGGLE_PLAYBACK":CNVKeyset(set([59,101])),
 	"RELEASE_CHANNEL":CNVString("stable"),
+	"SHOW_HOMESCREEN_ON_STARTUP":CNVBoolean(True,description="Toggles whether the homescreen window with all the options should appear when the app is opened",category="General"),
 	"ABORT_PLAYBACK_ON_INPUT":CNVBoolean(False,description="Stops playback immediately upon any\nuser generated (authentic) keyboard input.",category="Playback"),
-	"HIDE_APP_ICON":CNVBoolean(True,description="If no UI elements (like this settings window) are open,\nhides the app icon from the dock and excludes from the command-tab switcher.",category="General"),
+	"HIDE_APP_ICON":CNVBoolean(True,description="If no UI elements (like this settings window) are open,\nhides the app icon from the dock and excludes from the command-tab switcher. [MacOS only]",category="General"),
 	"USE_MOUSE_WARPING":CNVBoolean(False,description="Move the mouse instantly without emitting mouse movement events.\nCan fix issues with some video games, may cause issues with others.",category="Playback"),
 	"DELAY_BEFORE_PLAYBACK":CNVFloat(0,description="After playback is triggered, wait the specified number of seconds\nbefore actually starting playback.",smin=0,smax=60,category="Playback"),
 	"COMPENSATE_AUTOCLICKER_DRIFT":CNVBoolean(True,description="Intelligently adjusts autoclicker delay to compensate for drift and overhead added by the OS.\nIncreases CPS, but also raises CPU usage.",category="Autoclicking"),
@@ -189,7 +139,9 @@ if WIN32:
 	CN_CONFIGURATION_DEFAULTS["KEYBIND_TOGGLE_AUTOCLICK"] = CNVKeyset(set([91,220]))
 	CN_CONFIGURATION_DEFAULTS["KEYBIND_TOGGLE_PLAYBACK"] = CNVKeyset(set([91,221]))
 
-###
+# endregion
+########################
+# region small helper functions & classes
 
 def latest(): # fetch the latest release's version
 	url = f"https://api.github.com/repos/prismaticdepths/neoprisma/releases/latest"
@@ -241,7 +193,7 @@ $remoteScript = Invoke-RestMethod -Uri 'https://raw.githubusercontent.com/Prisma
 
 if (Test-Path -LiteralPath $targetExe) {{
 	Set-Location $env:TEMP
-    Start-Process -FilePath $targetExe -WorkingDirectory (Split-Path -LiteralPath $targetExe)
+	Start-Process -FilePath $targetExe -WorkingDirectory (Split-Path -LiteralPath $targetExe)
 }}
 
 Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
@@ -259,31 +211,34 @@ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 		notice("Installer: Not implemented for target platform.")
 
 class Emitter(QObject): error = pyqtSignal(str)
+# endregion
+########################
 
+# region Main
 class Main(QObject):
 
 	def __init__(self):
 		super().__init__()
 		
-		self.app = QApplication.instance()
-		if self.app is None: self.app = QApplication(sys.argv)
+		
+		self.app = QApplication.instance() # In case there's an instance already, use it
+		if self.app is None: self.app = QApplication(sys.argv) # Otherwise, make one
+
 		self.app.setStyleSheet(MASTER_STYLESHEET)
 		self.app.setQuitOnLastWindowClosed(False)
 
-		# Check for permissions early so that the rest of the app can use them
-		if MACOS:
+		
+		if MACOS: # Check for permissions early so that the rest of the app can use them
 			self.is_trusted_Accessibility = MACOS_is_trusted_Accessibility(); self.is_untrusted_Accessibility = not self.is_trusted_Accessibility
 			self.is_trusted_ListenEvent = MACOS_is_trusted_ListenEvent(); self.is_untrusted_ListenEvent = not self.is_trusted_ListenEvent
-		else:
+		else: # If not on macos, just set everything to true
 			self.is_trusted_Accessibility = True; self.is_untrusted_Accessibility = not self.is_trusted_Accessibility
 			self.is_trusted_ListenEvent = True; self.is_untrusted_ListenEvent = not self.is_trusted_ListenEvent
 
 		logging.debug(f"is_trusted_Accessibility: {self.is_trusted_Accessibility}\nis_trusted_ListenEvent: {self.is_trusted_ListenEvent}")
-
-		logging.info("Starting input devices!")
-		QTimer.singleShot(0,self.init_input_devices) # Start listeners and mouse simulator
-		# This goes at the top because for some reason MacOS doesn't like if we open windows before firing this
-		# Unsure of behaviour on Windows, probably no effect. Not worth changing (no point)
+		
+		logging.warning("Starting input devices!") # Start listeners and mouse simulator
+		QTimer.singleShot(0,self.init_input_devices) # MacOS will sigkill the program out of security concerns if windows are opened before this
 
 		privillege_notifications = []
 
@@ -293,9 +248,7 @@ class Main(QObject):
 
 
 		# Popups are blocking. 
-		# It's convienent to have them at the top of the file, 
-		# but it will throw an error 
-		# since it blocks config initialization. 
+		# It's convienent to have them at the top of the file, but it will throw an error since it blocks config initialization. 
 		# So, I've just put them in this function. It's called right after config init.
 		def startup_popups(): 
 			if WIN32:
@@ -311,8 +264,8 @@ class Main(QObject):
 					<i>*You can click the blue links to open their respective settings panels.</i><br>
 					--- Please grant each of the above permissions, and then restart the app completely.""")
 
-		# MACOS: try to force the "about" pane to appear on the left of the system menu bar
-		if MACOS:
+		
+		if MACOS: # Try to force the "about" pane to appear on the left of the system menu bar
 			try:
 				import AppKit
 				AppKit.NSApp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
@@ -327,29 +280,132 @@ class Main(QObject):
 				self.dummy_menu.addAction(self.about_action)
 			except Exception: pass
 
-		self.arr = bytearray(b"<NEOPRISMA>\x01") # Load an empty recording
+		self.arr = bytearray(b"<NEOPRISMA>\x02") # Load an empty recording
 		self.compiled_arr:list[playback.EventPacket] = [] # This is also an empty recording
 
 		self.state_recording = False
 		self.state_playback = False
 		self.state_autoclicker = False
-
 		self.timestamp_multiplier = 1 # Playback speed modifier
-
 		self.recording_hotkey = False
 		self.hotkey_record_buffer = set()
 		self.hotkey_lookup = {}
 		self.hotkey_edit_label = "" 
 		self.windows_open=0 # Updated whenever a window is opened/closed, used for the app icon hiding logic
 		self.cps = (1/100) # Autoclicker target clicks per second, in (1/CPS). So, the default here is 100 clicks per second.
-		self.keysdown = set() # For hotkey activation logic, mostly
+		self.keysdown = set() # For hotkey activation logic
 		self.hotkeys = {
 			"KEYBIND_TOGGLE_RECORD": set(),
 			"KEYBIND_TOGGLE_PLAYBACK": set(),
 			"KEYBIND_TOGGLE_AUTOCLICK": set()
 		}
 
-		# Configuration works crossplatform
+		# region configuration helper call 
+		self.__helper_load_configurations__() # Load configurations
+		# endregion
+
+		self.rebuild_hotkey_lookup()
+
+		startup_popups() # Show popups defined earlier
+
+		self.update_available, self.latest_version = version_dif(latest())
+
+		self.error_emitter = Emitter()
+		self.error_emitter.error.connect(lambda msg: QMessageBox.critical(None,"neoprisma: an error occured",msg,QMessageBox.StandardButton.Ok))
+
+		if version.ext["scripting"]: 
+			self.script_ext=ext_scripting_macos.Runner() # TODO: Need to port scripting for cross-platform
+		if version.ext["overlay"]:
+			self.overlay_ext=ext.overlay_universal.Runner()
+
+		# region tray icons setup
+
+		# Load tray icons
+		self.icon_static = QIcon(resource_path("assets/neoprisma-static.png"))
+		self.icon_rec = QIcon(resource_path("assets/neoprisma-rec.png"))
+		self.icon_play = QIcon(resource_path("assets/neoprisma-play.png"))
+		self.icon_auto = QIcon(resource_path("assets/neoprisma-ac.png"))
+
+		self.tray = QSystemTrayIcon()
+		self.tray.setIcon(self.icon_static)
+		self.tray.setVisible(True)
+		self.tray.activated.connect(self.tray_activated)
+
+
+
+
+		self.menu = QMenu() # Menu for when you click the tray icon
+		self.filemenu = QMenu("File") # Submenu in the tray icon menu
+
+		
+		self.toggle_rec_widget = QAction("Toggle Recording") # Items for the tray menu
+		self.toggle_rec_widget.triggered.connect(self.toggle_recording)
+		self.toggle_play_widget = QAction("Toggle Playback")
+		self.toggle_play_widget.triggered.connect(self.toggle_playback)
+		self.toggle_auto_widget = QAction("Toggle Autoclicker")
+		self.toggle_auto_widget.triggered.connect(self.toggle_autoclicker)
+		self.load_widget = QAction("Load Recording")
+		self.load_widget.triggered.connect(self.load)
+		self.save_widget = QAction("Save Recording")
+		self.save_widget.triggered.connect(self.save)
+		if version.ext["scripting"]: self.script_execute_widget = QAction("Execute Script")
+		if version.ext["scripting"]: self.script_execute_widget.triggered.connect(self.script_ext.load)
+		self.conf_widget = QAction("Settings")
+		self.conf_widget.triggered.connect(self.settingsw_popup)
+		self.homepage_widget = QAction("Homescreen")
+		self.homepage_widget.triggered.connect(self.homew_popup)
+		if version.ext["scripting"]: self.scrextaction = QAction("Scripts")
+		if version.ext["scripting"]: self.scrextaction.triggered.connect(self.scriptext_popup)
+		self.quitaction = QAction("Quit")
+		self.quitaction.triggered.connect(self.shutdown)
+		m=[self.load_widget,self.save_widget]
+		if version.ext["scripting"]: m.append(self.script_execute_widget)
+		self.filemenu.addActions(m)
+		self.menu.addMenu(self.filemenu)
+		m=[self.toggle_rec_widget,self.toggle_play_widget,self.conf_widget]
+		if version.ext["scripting"]: m.append(self.scrextaction)
+		m.append(self.quitaction)
+		self.menu.addActions(m)
+
+		# endregion
+
+		# region ui setup helper calls
+		self.__helper_setup_settings__()
+		self.__helper_setup_homepage__()
+		# endregion
+		
+
+		if version.ext["scripting"]: self.script_ext.mainw.closeEvent = self.anyw_close
+		if version.ext["scripting"]: self.script_ext.logw.closeEvent = self.anyw_close
+		if version.ext["scripting"]: self.script_ext.logw_scroll.closeEvent = self.anyw_close
+		if version.ext["scripting"]: self.script_ext.log_btn.released.connect(self.anyw_open)
+
+		self.tray.setContextMenu(self.menu)
+
+		self.ipc_server = QLocalServer(self)
+		# Clean up leftover Unix socket file on macOS if a prior instance crashed
+		QLocalServer.removeServer("neoprisma_single_instance_ipc")
+		self.ipc_server.listen("neoprisma_single_instance_ipc")
+		self.ipc_server.newConnection.connect(self.multiinstance_callback)
+
+		self.auto_thread = None # Thread to be used by the autoclicker
+		
+		if MACOS: # Throw keyboard layout notice
+			try:
+				USER_KB_LAYOUT = MACOS_fetch_keyboard_layout()
+				if USER_KB_LAYOUT.strip() != "U.S.": 
+					logging.warning("Active keyboard layout is non-standard (not 'U.S.')")
+					notice("Non-standard keyboard layout detected!","You are using a keyboard layout other than the default U.S. QWERTY layout.\n\nThis causes a mismatch between keycodes and the keys they represent. Some parts of this app may fail. (blame Apple)")
+			except FileNotFoundError: pass
+
+		if not self.conf_data["HIDE_APP_ICON"].real_value: self.anyw_open() # Open the app icon if HIDE_APP_ICON is disabled.
+		
+		if self.update_available: QTimer.singleShot(0,self.prompt_update) # Finally, open the update prompt if there's an update available.
+		if self.conf_data["SHOW_HOMESCREEN_ON_STARTUP"].real_value: QTimer.singleShot(0,self.homew_popup)
+
+	# region __init__ helpers
+
+	def __helper_load_configurations__(self):
 		self.conf_data=copy.deepcopy(CN_CONFIGURATION_DEFAULTS)
 		if os.path.exists(os.path.expanduser("~/.neoprisma")):
 			try:
@@ -391,59 +447,7 @@ class Main(QObject):
 			if key.startswith("KEYBIND"):
 				self.hotkeys[key] = self.conf_data[key].get_value()
 
-		startup_popups() # Show popups defined earlier
-
-		self.rebuild_hotkey_lookup()
-
-		self.update_available, self.latest_version = version_dif(latest())
-
-		self.error_emitter = Emitter()
-		self.error_emitter.error.connect(lambda msg: QMessageBox.critical(None,"neoprisma: an error occured",msg,QMessageBox.StandardButton.Ok))
-
-
-		# Load tray icons
-		self.icon_static = QIcon(resource_path("assets/neoprisma-static.png"))
-		self.icon_rec = QIcon(resource_path("assets/neoprisma-rec.png"))
-		self.icon_play = QIcon(resource_path("assets/neoprisma-play.png"))
-		self.icon_auto = QIcon(resource_path("assets/neoprisma-ac.png"))
-
-		self.tray = QSystemTrayIcon()
-		self.tray.setIcon(self.icon_static)
-		self.tray.setVisible(True)
-
-		if version.ext["scripting"]: 
-			self.script_ext=ext_scripting_macos.Runner() # TODO: Need to port scripting for cross-platform
-
-
-		self.menu = QMenu() # Menu for when you click the tray icon
-		self.filemenu = QMenu("File") # Submenu in the tray icon menu
-
-		self.toggle_rec_widget = QAction("Toggle Recording") # Items for the tray menu
-		self.toggle_rec_widget.triggered.connect(self.toggle_recording)
-		self.toggle_play_widget = QAction("Toggle Playback")
-		self.toggle_play_widget.triggered.connect(self.toggle_playback)
-		self.toggle_auto_widget = QAction("Toggle Autoclicker")
-		self.toggle_auto_widget.triggered.connect(self.toggle_autoclicker)
-		self.load_widget = QAction("Load Recording")
-		self.load_widget.triggered.connect(self.load)
-		self.save_widget = QAction("Save Recording")
-		self.save_widget.triggered.connect(self.save)
-		if version.ext["scripting"]: self.script_execute_widget = QAction("Execute Script")
-		if version.ext["scripting"]: self.script_execute_widget.triggered.connect(self.script_ext.load)
-		self.conf_widget = QAction("Settings")
-		self.conf_widget.triggered.connect(self.settingsw_popup)
-		if version.ext["scripting"]: self.scrextaction = QAction("Scripts")
-		if version.ext["scripting"]: self.scrextaction.triggered.connect(self.scriptext_popup)
-		self.quitaction = QAction("Quit")
-		self.quitaction.triggered.connect(self.shutdown)
-		m=[self.load_widget,self.save_widget]
-		if version.ext["scripting"]: m.append(self.script_execute_widget)
-		self.filemenu.addActions(m)
-		self.menu.addMenu(self.filemenu)
-		m=[self.toggle_rec_widget,self.toggle_play_widget,self.conf_widget,self.quitaction]
-		if version.ext["scripting"]: m.append(self.scrextaction)
-		self.menu.addActions(m)
-
+	def __helper_setup_settings__(self):
 		self.settingsw = QWidget() # Settings window
 		
 		self.settingsw_layout = QVBoxLayout()
@@ -664,27 +668,84 @@ class Main(QObject):
 		self.settingsw.closeEvent = self.anyw_close
 		self.settingsw_scroll.closeEvent = self.anyw_close
 
-		if version.ext["scripting"]: self.script_ext.mainw.closeEvent = self.anyw_close
-		if version.ext["scripting"]: self.script_ext.logw.closeEvent = self.anyw_close
-		if version.ext["scripting"]: self.script_ext.logw_scroll.closeEvent = self.anyw_close
-		if version.ext["scripting"]: self.script_ext.log_btn.released.connect(self.anyw_open)
+	def __helper_setup_homepage__(self):
 
-		self.tray.setContextMenu(self.menu)
-
-		self.auto_thread = None # Thread to be used by the autoclicker
-
+		self.homew = QWidget() # Home window
 		
-		if MACOS: # Throw keyboard layout notice
-			try:
-				USER_KB_LAYOUT = MACOS_fetch_keyboard_layout()
-				if USER_KB_LAYOUT.strip() != "U.S.": 
-					logging.warning("Active keyboard layout is non-standard (not 'U.S.')")
-					notice("Non-standard keyboard layout detected!","You are using a keyboard layout other than the default U.S. QWERTY layout.\n\nThis causes a mismatch between keycodes and the keys they represent. Some parts of this app may fail. (blame Apple)")
-			except FileNotFoundError: pass
+		self.homew_layout = QVBoxLayout()
+		self.homew.setLayout(self.homew_layout)
+		self.homew.setWindowTitle("neoprisma")
+		self.homew.closeEvent = self.anyw_close
 
-		if not self.conf_data["HIDE_APP_ICON"].real_value: self.anyw_open() # Open the app icon if HIDE_APP_ICON is disabled.
+		self.homew_upper_layout = QHBoxLayout()
+
+		self.homew_big_icon_label = QLabel()
+		self.homew_icon_big = QPixmap(resource_path("assets/appicon Exports/appicon-macOS-Dark-1024x1024@1x.png")).scaled(100, 100, Qt.AspectRatioMode.KeepAspectRatio)
+		self.homew_big_icon_label.setPixmap(self.homew_icon_big)
+		self.homew_upper_layout.addWidget(self.homew_big_icon_label)
+		self.homew_upper_layout.addSpacing(8)
+
+		self.homew_right_layout = QVBoxLayout()
+		self.homew_right_title = QLabel(f"<h3>Neoprisma</h3>")
+		self.homew_right_descr = QLabel(f"Version {version.__version__} for {version.platform} ")#<i>Open-source automation utility for Windows & Mac</i>")
+		#self.homew_right_thanks = QLabel("Authored by @PrismaticDepths, with help from @xybytz")
+		self.homew_right_license = QLabel("<h5>Licensed under GNU GPL v3</h5>")#; see <a href='https://www.gnu.org/licenses/gpl-3.0.html'>gnu.org/licenses</a></h5>")
+		#self.homew_right_thanks.setOpenExternalLinks(True)
+
+		self.homew_right_layout.addWidget(self.homew_right_title)
+		self.homew_right_layout.addWidget(self.homew_right_descr)
+		#self.homew_right_layout.addWidget(self.homew_right_thanks)
+		self.homew_right_layout.addWidget(self.homew_right_license)
+
+		self.homew_upper_layout.addLayout(self.homew_right_layout)
+		self.homew_layout.addLayout(self.homew_upper_layout)
+		self.homew_layout.addWidget(QFrame(frameShape=QFrame.Shape.HLine))
+
+		self.homew_lower_layout = QHBoxLayout()
+		self.homew_lower_button_license = QPushButton("License \u2197\uFE0E")
+		self.homew_lower_button_license.setToolTip("Opens link in external browser")
+		self.homew_lower_button_license.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://www.gnu.org/licenses/gpl-3.0.html")))
+		self.homew_lower_button_github = QPushButton("Github \u2197\uFE0E")
+		self.homew_lower_button_github.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://github.com/PrismaticDepths/neoprisma")))
+		self.homew_lower_button_github.setToolTip("Opens link in external browser")
+		self.homew_lower_button_quit = QPushButton("Quit")
+		self.homew_lower_button_quit.clicked.connect(self.shutdown)
+
+		self.homew_lower_layout.addWidget(self.homew_lower_button_license)
+		self.homew_lower_layout.addWidget(self.homew_lower_button_github)
+		self.homew_lower_layout.addWidget(self.homew_lower_button_quit)
+
+		self.homew_layout.addLayout(self.homew_lower_layout)
+
+		self.homew_list_load = QPushButton("Load Recording"); self.homew_list_load.clicked.connect(self.load)
+		self.homew_list_save = QPushButton("Save Recording"); self.homew_list_save.clicked.connect(self.save)
+		if version.ext.get("scripting"): 
+			self.homew_list_exec = QPushButton("Execute Script"); self.homew_list_exec.clicked.connect(self.script_ext.load)
+		self.homew_list_tgr = QPushButton("Toggle Record"); self.homew_list_tgr.clicked.connect(self.toggle_recording)
+		self.homew_list_tgp = QPushButton("Toggle Playback"); self.homew_list_tgp.clicked.connect(self.toggle_playback)
+		self.homew_list_settings = QPushButton("Settings"); self.homew_list_settings.clicked.connect(self.settingsw_popup)
+		if version.ext.get("scripting"): 
+			self.homew_list_scr = QPushButton("Scripts"); self.homew_list_scr.clicked.connect(self.scriptext_popup)
+		self.homew_list_quit = QPushButton("Close this window"); self.homew_list_quit.clicked.connect(self.homew.close)
+
+		self.homew_layout.addWidget(self.homew_list_load)
+		self.homew_layout.addWidget(self.homew_list_save)
+		if version.ext.get("scripting"): self.homew_layout.addWidget(self.homew_list_exec)
+		self.homew_layout.addWidget(self.homew_list_tgr)
+		self.homew_layout.addWidget(self.homew_list_tgp)
+		self.homew_layout.addWidget(self.homew_list_settings)
+		if version.ext.get("scripting"): self.homew_layout.addWidget(self.homew_list_scr)
+		self.homew_layout.addWidget(self.homew_list_quit)
 		
-		if self.update_available: QTimer.singleShot(0,self.prompt_update) # Finally, open the update prompt if there's an update available.
+
+	# endregion
+
+	# region misc. functions
+
+	def tray_activated(self, reason):
+
+		if WIN32 and reason == QSystemTrayIcon.ActivationReason.Trigger:
+			self.homew_popup()
 
 	def shutdown(self):
 		logging.info("Quitting...")
@@ -738,21 +799,29 @@ class Main(QObject):
 
 		win.closeEvent = self.anyw_close
 
+		
+
 		self.anyw_open()
 		win.show()
 		win.activateWindow()
 		win.raise_()
 
 	def settingsw_popup(self):
-		self.anyw_open()
+		if not self.settingsw.isVisible(): self.anyw_open()
 		self.settingsw_scroll.show()
 		self.settingsw.show()
 		self.settingsw.activateWindow()
 		self.settingsw.raise_()
 		self.settingsw_scroll.raise_()
 
+	def homew_popup(self):
+		if not self.homew.isVisible(): self.anyw_open()
+		self.homew.show()
+		self.homew.activateWindow()
+		self.homew.raise_()
+
 	def scriptext_popup(self):
-		self.anyw_open()
+		if not self.script_ext.mainw.isVisible(): self.anyw_open()
 		self.script_ext.mainw.show()
 		self.script_ext.mainw.raise_()
 
@@ -841,6 +910,20 @@ class Main(QObject):
 		except Exception:
 			logging.warning(f"Could not map vk {vk}")
 			return f"⍰<{vk}>"
+
+	def multiinstance_callback(self):
+		socket = self.ipc_server.nextPendingConnection()
+		if socket:
+			if socket.waitForReadyRead(250):
+				data = bytes(socket.readAll())
+				if data == b"SHOW_HOMEPAGE":
+					self.homew_popup()
+			socket.write(b"OK")
+			socket.flush()
+			socket.waitForBytesWritten(200)
+			socket.disconnectFromServer()
+	# endregion
+	# region input handlers
 
 	def listener_hotkeysv2_handlekeypress(self,key:pynput.keyboard.Key|pynput.keyboard.KeyCode,injected=False): # this is a very long name
 		# Injected: Whether the event is authentic or software generated. We can detect our own key events with this. Pynput 1.8.0+
@@ -937,6 +1020,9 @@ class Main(QObject):
 		if injected==True or self.is_untrusted_Accessibility: return # Everything can be skipped if it's injected to begin with.
 		if self.recorder.running: self.recorder.captured_mouse_scroll(x,y,dx,dy,t)
 		if self.conf_data["HOOK_MOUSE_EVENTS"].real_value and version.ext["scripting"]: self.script_ext.kit._signal_mousescroll(x,y,dx,dy)
+
+	# endregion
+	# region state toggles
 		
 	def toggle_recording(self): # Callback for when the record hotkey is triggered
 		try:
@@ -1020,7 +1106,10 @@ class Main(QObject):
 				
 		except Exception:
 			self.error_emitter.error.emit(traceback.format_exc())
-			
+
+	# endregion
+	# region autoclicker functions
+	
 	def _INNER_toggle_autoclicker_simple(self): # Simple autoclick logic
 		while self.state_autoclicker:
 			playback.mouseButtonStatus(1,True)
@@ -1055,6 +1144,9 @@ class Main(QObject):
 				if not passed_target: multiplier+=0.999
 			#print("New added delay:",added_delay,"Resulting delay:",self.cps+added_delay,"Average actual delay:",total/counter,"mult:",multiplier)
 
+	# endregion
+	# region save/load funcs
+
 	def load(self): # Load a recording
 
 		try:
@@ -1083,6 +1175,9 @@ class Main(QObject):
 					fstream.write(self.arr)
 		except Exception:
 			self.error_emitter.error.emit(traceback.format_exc())
+
+	# endregion
+# endregion
 
 try:
 	m = Main()
