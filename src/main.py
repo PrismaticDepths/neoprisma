@@ -86,6 +86,7 @@ Exit code: {exit_code}
 	print(error_msg if error_msg != "" else traceback.format_exc())
 	box.exec()
 	sys.exit(exit_code)
+	
 def exception_hook(exctype, value, tb):
 	import traceback
 	error_msg = "".join(traceback.format_exception(exctype, value, tb))
@@ -108,6 +109,21 @@ try: # initialize loggging
 		""") # note the tabs & newlines above!! don't remove
 	else:
 		raise Exception
+
+	from PyQt6.QtNetwork import QLocalSocket
+
+	SERVER_NAME = "neoprisma_single_instance_ipc"
+
+	probe = QLocalSocket()
+	probe.connectToServer(SERVER_NAME)
+	if probe.waitForConnected(150):
+		probe.write(b"SHOW_SETTINGS")
+		probe.flush()
+		probe.waitForBytesWritten(150)
+		probe.disconnectFromServer()
+		sys.exit(0)
+
+
 except Exception:
 		if sys.platform == "darwin":
 			logs = os.path.expanduser("~/Library/logs")
